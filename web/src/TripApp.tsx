@@ -14,6 +14,7 @@ import { useWeather, type Weather } from "@/lib/useWeather"
 import { cn } from "@/lib/utils"
 
 const ACTIVITY_LIST = "activity-list"
+type Removed = { title: string; undo: () => void }
 type DragData = { from: "list"; item: Activity; index: number } | { from: "calendar"; item: TripEvent }
 
 // On phones the activity list floats over the calendar: a drop on it is never a drop on the day behind it.
@@ -38,7 +39,7 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
   const weather = useWeather(trip)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [dragging, setDragging] = useState<DragData | null>(null)
-  const [removed, setRemoved] = useState<TripEvent | null>(null) // offered for Undo
+  const [removed, setRemoved] = useState<Removed | null>(null) // offered for Undo
   useEffect(() => {
     if (!removed) return
     const timer = setTimeout(() => setRemoved(null), 8000)
@@ -59,8 +60,14 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
     setDraft({ isNew: true, on: "calendar", item: newEvent(a, day, "afternoon") })
   }
   function takeOff(e: TripEvent) {
-    setRemoved(e)
+    setRemoved({ title: e.title, undo: () => void saveEvent(e) })
     void removeEvent(e.id)
+  }
+  function deleteActivity(a: Activity) {
+    const before = state?.activities ?? []
+    // A re-added activity goes last, so Undo also puts the old order back.
+    setRemoved({ title: a.title, undo: () => void saveActivity(a).then(() => saveActivities(before)) })
+    void removeActivity(a.id)
   }
   function drop({ active, over }: DragEndEvent) {
     setDragging(null)
@@ -95,10 +102,11 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
         <p role="alert" className={cn("mt-2 text-sm text-destructive", !error && "hidden")}>{error}</p>
 
         {!state ? !error && <p className="mt-8 text-sm text-muted-foreground">Loading…</p> : (
-          <div className="mt-4 md:grid md:grid-cols-[200px_minmax(0,1fr)] md:gap-6">
+          <div className="mt-4 md:grid md:grid-cols-[232px_minmax(0,1fr)] md:gap-6">
             <ActivityList activities={state.activities} onPick={schedule}
               removing={dragging?.from === "calendar"} removed={removed}
-              onUndo={() => { if (removed) void saveEvent(removed); setRemoved(null) }}
+              onUndo={() => { removed?.undo(); setRemoved(null) }}
+              onDelete={deleteActivity}
               onEdit={(item) => setDraft({ isNew: false, on: "list", item })}
               onNew={() => setDraft({ isNew: true, on: "list", item: { id: crypto.randomUUID(), title: "", justDad: false, justMom: false } })} />
             <section aria-label="Calendar"
@@ -143,15 +151,15 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
       {draft && (
         <ItemDialog key={draft.item.id} days={days} draft={draft} onClose={() => setDraft(null)}
           onSave={(d) => { setDraft(null); void (d.on === "calendar" ? saveEvent(d.item) : saveActivity(d.item)) }}
-          onRemove={(d) => { setDraft(null); void (d.on === "calendar" ? takeOff(d.item) : removeActivity(d.item.id)) }} />
+          onRemove={(d) => { setDraft(null); if (d.on === "calendar") takeOff(d.item); else deleteActivity(d.item) }} />
       )}
     </DndContext>
   )
 }
 
 // A sidebar on wide screens; a swipeable strip along the bottom on phones.
-function ActivityList({ activities, removing, removed, onUndo, onPick, onEdit, onNew }: {
-  activities: Activity[]; removing: boolean; removed: TripEvent | null; onUndo: () => void; onPick: (a: Activity) => void; onEdit: (a: Activity) => void; onNew: () => void
+function ActivityList({ activities, removing, removed, onUndo, onPick, onEdit, onDelete, onNew }: {
+  activities: Activity[]; removing: boolean; removed: Removed | null; onUndo: () => void; onPick: (a: Activity) => void; onEdit: (a: Activity) => void; onDelete: (a: Activity) => void; onNew: () => void
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: ACTIVITY_LIST })
   return (
@@ -174,13 +182,13 @@ function ActivityList({ activities, removing, removed, onUndo, onPick, onEdit, o
         )}
       </p>
       <ul className="flex gap-2 overflow-x-auto px-4 py-3 md:mt-2 md:block md:divide-y md:overflow-visible md:border-y md:p-0">
-        {activities.map((a, i) => <ActivityRow key={a.id} index={i} activity={a} onPick={() => onPick(a)} onEdit={() => onEdit(a)} />)}
+        {activities.map((a, i) => <ActivityRow key={a.id} index={i} activity={a} onPick={() => onPick(a)} onEdit={() => onEdit(a)} onDelete={() => onDelete(a)} />)}
       </ul>
     </section>
   )
 }
 
-function ActivityRow({ activity: a, index, onPick, onEdit }: { activity: Activity; index: number; onPick: () => void; onEdit: () => void }) {
+function ActivityRow({ activity: a, index, onPick, onEdit, onDelete }: { activity: Activity; index: number; onPick: () => void; onEdit: () => void; onDelete: () => void }) {
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: `list:${a.id}`, data: { from: "list", item: a, index } satisfies DragData })
   const just = justFor(a)
   // A line shows where the dragged activity will land: before this row when moving up, after it when moving down.
@@ -200,6 +208,9 @@ function ActivityRow({ activity: a, index, onPick, onEdit }: { activity: Activit
       </button>
       <Button variant="ghost" size="icon-sm" aria-label={`Edit ${a.title}`} className="text-muted-foreground" onClick={onEdit}>
         <PencilIcon className="size-3" />
+      </Button>
+      <Button variant="ghost" size="icon-sm" aria-label={`Delete ${a.title}`} title="Delete" className="text-muted-foreground hover:text-destructive" onClick={onDelete}>
+        <XIcon className="size-3.5" />
       </Button>
     </li>
   )
