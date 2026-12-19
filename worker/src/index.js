@@ -2,10 +2,9 @@
 // - POST   /api/login                     password -> session token (checked here, never in the browser)
 // - GET    /api/:trip/state               { activities, events }
 // - PUT    /api/:trip/activities/:id      create or update a draggable activity
+// - PUT    /api/:trip/order               { ids }: the order of the activity list
 // - PUT    /api/:trip/events/:id          create or update something on the calendar
 // - DELETE /api/:trip/(activities|events)/:id
-// - POST   /api/:trip/images              raw image bytes -> { id }
-// - GET    /api/:trip/images/:id
 // - PUT    /api/:trip/cover             lock page photo, raw image bytes
 // - GET    /api/:trip/cover             PUBLIC, no sign-in: the lock page shows it
 // Every change returns the new state. Items are stored one per row, so two people
@@ -54,7 +53,7 @@ export default {
       if (api !== "api" || extra !== undefined) return json({ error: "Not found" }, 404);
       if (trip === "login" && req.method === "POST") return json(...(await login(req, env)));
       if (route === "GET cover" && id === undefined && Object.hasOwn(TRIPS, trip)) {
-        const img = await env.TRIP.get(env.TRIP.idFromName(trip)).getImage("cover");
+        const img = await env.TRIP.get(env.TRIP.idFromName(trip)).getCover();
         if (!img) return json({ error: "Not found" }, 404);
         return new Response(img.data, { headers: { "Content-Type": img.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600", ...cors } });
       }
@@ -63,18 +62,19 @@ export default {
       const db = env.TRIP.get(env.TRIP.idFromName(trip));
 
       if (route === "GET state") return json(await db.state(trip));
-      if (route === "POST images" || (route === "PUT cover" && id === undefined)) {
+      if (route === "PUT cover" && id === undefined) {
         const type = req.headers.get("Content-Type") || "";
         if (!/^image\/(jpeg|png|webp)$/.test(type)) return json({ error: "Use a JPEG, PNG or WebP picture." }, 415);
         if (Number(req.headers.get("Content-Length")) > MAX_IMAGE) return json({ error: "That picture is too large." }, 413);
         const data = await req.arrayBuffer();
         if (!data.byteLength || data.byteLength > MAX_IMAGE) return json({ error: "That picture is too large." }, 413);
-        return json({ id: await db.addImage(type, data, kind === "cover" ? "cover" : undefined) });
+        await db.setCover(type, data);
+        return json({ ok: true });
       }
-      if (route === "GET images") {
-        const img = await db.getImage(id);
-        if (!img) return json({ error: "Not found" }, 404);
-        return new Response(img.data, { headers: { "Content-Type": img.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable", ...cors } });
+      if (route === "PUT order" && id === undefined) {
+        const { ids } = await body(req);
+        if (!Array.isArray(ids) || ids.length > 500 || !ids.every((i) => typeof i === "string")) throw new Bad("Bad data");
+        return json(await db.reorder(trip, ids));
       }
       if (!/^[\w-]{1,40}$/.test(id || "")) return json({ error: "Not found" }, 404);
       if (route === "PUT activities") return json(await db.putActivity(trip, cleanActivity(id, await body(req))));
@@ -93,6 +93,7 @@ export class Trip extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    // The image and no_picture columns are unused since pictures were taken out (for now).
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS activities (id TEXT PRIMARY KEY, title TEXT NOT NULL, image TEXT, no_picture INTEGER NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, day TEXT NOT NULL, slot TEXT NOT NULL,
@@ -114,51 +115,44 @@ export class Trip extends DurableObject {
 
   state(trip) {
     this.seed(trip);
-    const row = ({ no_picture, ...r }) => ({ ...r, noPicture: !!no_picture });
     return {
-      activities: this.sql.exec("SELECT * FROM activities ORDER BY created, id").toArray().map(row),
-      events: this.sql.exec("SELECT * FROM events ORDER BY day, time IS NULL, time, created, id").toArray().map(row),
+      activities: this.sql.exec("SELECT id, title FROM activities ORDER BY created, id").toArray(),
+      events: this.sql.exec("SELECT id, kind, title, day, slot, time, note FROM events ORDER BY day, time IS NULL, time, created, id").toArray(),
     };
   }
 
   putActivity(trip, a) {
     this.seed(trip);
-    this.sql.exec(`INSERT INTO activities VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (id) DO UPDATE SET title = excluded.title, image = excluded.image, no_picture = excluded.no_picture`,
-      a.id, a.title, a.image, a.noPicture, Date.now());
-    this.sweepImages();
+    this.sql.exec(`INSERT INTO activities VALUES (?, ?, NULL, 0, ?)
+      ON CONFLICT (id) DO UPDATE SET title = excluded.title`, a.id, a.title, Date.now());
+    return this.state(trip);
+  }
+
+  // `created` is the sort key: small numbers once reordered, so newer activities still go last.
+  reorder(trip, ids) {
+    ids.forEach((id, i) => this.sql.exec("UPDATE activities SET created = ? WHERE id = ?", i, id));
     return this.state(trip);
   }
 
   putEvent(trip, e) {
-    this.sql.exec(`INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    this.sql.exec(`INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)
       ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, title = excluded.title, day = excluded.day, slot = excluded.slot,
-        time = excluded.time, note = excluded.note, image = excluded.image, no_picture = excluded.no_picture`,
-      e.id, e.kind, e.title, e.day, e.slot, e.time, e.note, e.image, e.noPicture, Date.now());
-    this.sweepImages();
+        time = excluded.time, note = excluded.note`,
+      e.id, e.kind, e.title, e.day, e.slot, e.time, e.note, Date.now());
     return this.state(trip);
   }
 
   remove(trip, table, id) {
     this.sql.exec(`DELETE FROM ${table === "events" ? "events" : "activities"} WHERE id = ?`, id);
-    this.sweepImages();
     return this.state(trip);
   }
 
-  addImage(type, data, id = crypto.randomUUID()) {
-    this.sql.exec("INSERT OR REPLACE INTO images VALUES (?, ?, ?, ?)", id, type, data, Date.now());
-    return id;
+  setCover(type, data) {
+    this.sql.exec("INSERT OR REPLACE INTO images VALUES ('cover', ?, ?, ?)", type, data, Date.now());
   }
 
-  getImage(id) {
-    return this.sql.exec("SELECT type, data FROM images WHERE id = ?", id || "").toArray()[0] || null;
-  }
-
-  // Drop pictures nothing uses any more (a day's grace for uploads still being saved).
-  sweepImages() {
-    this.sql.exec(`DELETE FROM images WHERE created < ? AND id != 'cover'
-      AND id NOT IN (SELECT image FROM events WHERE image IS NOT NULL)
-      AND id NOT IN (SELECT image FROM activities WHERE image IS NOT NULL)`, Date.now() - 864e5);
+  getCover() {
+    return this.sql.exec("SELECT type, data FROM images WHERE id = 'cover'").toArray()[0] || null;
   }
 
   // Counts a login attempt; false once there have been too many wrong ones in 15 minutes.
@@ -181,9 +175,7 @@ async function body(req) {
 function cleanActivity(id, b) {
   const title = String(b.title ?? "").trim().slice(0, 80);
   if (!title) throw new Bad("Give it a name.");
-  const noPicture = b.noPicture ? 1 : 0;
-  const image = !noPicture && /^[\w-]{1,40}$/.test(b.image || "") ? b.image : null;
-  return { id, title, image, noPicture };
+  return { id, title };
 }
 function cleanEvent(trip, id, b) {
   const day = String(b.day);

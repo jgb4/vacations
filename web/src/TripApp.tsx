@@ -1,26 +1,28 @@
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import {
-  DndContext, DragOverlay, MouseSensor, pointerWithin, TouchSensor, useDraggable, useDroppable, useSensor, useSensors,
+  closestCenter, DndContext, DragOverlay, MouseSensor, pointerWithin, TouchSensor, useDraggable, useDroppable, useSensor, useSensors,
   type CollisionDetection, type DragEndEvent,
 } from "@dnd-kit/core"
-import { PencilIcon } from "lucide-react"
+import { PencilIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ItemDialog, type Draft } from "@/components/ItemDialog"
 import { Login } from "@/components/Login"
-import { Picture } from "@/components/Picture"
 import { coverUrl, getToken, type Activity, type TripEvent } from "@/lib/api"
 import { fmtDay, fmtTime, SLOTS, slotOf, today, tripDays, type Slot, type Trip } from "@/lib/trips"
 import { useTrip } from "@/lib/useTrip"
-import { useWeather } from "@/lib/useWeather"
+import { useWeather, type Weather } from "@/lib/useWeather"
 import { cn } from "@/lib/utils"
 
 const ACTIVITY_LIST = "activity-list"
-type DragData = { from: "list"; item: Activity } | { from: "calendar"; item: TripEvent }
+type DragData = { from: "list"; item: Activity; index: number } | { from: "calendar"; item: TripEvent }
 
 // On phones the activity list floats over the calendar: a drop on it is never a drop on the day behind it.
 const collide: CollisionDetection = (args) => {
   const hits = pointerWithin(args)
-  return hits.some((h) => h.id === ACTIVITY_LIST) ? hits.filter((h) => h.id === ACTIVITY_LIST) : hits
+  if (!hits.some((h) => h.id === ACTIVITY_LIST)) return hits
+  // Over the list, an activity lands on the nearest row (reorder); a calendar item lands on the list itself (remove).
+  if ((args.active.data.current as DragData).from === "calendar") return hits.filter((h) => h.id === ACTIVITY_LIST)
+  return closestCenter({ ...args, droppableContainers: args.droppableContainers.filter((c) => c.data.current?.row) })
 }
 
 export function TripApp({ trip }: { trip: Trip }) {
@@ -32,10 +34,16 @@ export function TripApp({ trip }: { trip: Trip }) {
 }
 
 function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }) {
-  const { state, error, saveEvent, saveActivity, removeEvent, removeActivity } = useTrip(trip.id, onSignedOut)
+  const { state, error, saveEvent, saveActivity, saveActivities, removeEvent, removeActivity } = useTrip(trip.id, onSignedOut)
   const weather = useWeather(trip)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [dragging, setDragging] = useState<DragData | null>(null)
+  const [removed, setRemoved] = useState<TripEvent | null>(null) // offered for Undo
+  useEffect(() => {
+    if (!removed) return
+    const timer = setTimeout(() => setRemoved(null), 8000)
+    return () => clearTimeout(timer)
+  }, [removed])
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }), // hold to drag, swipe to scroll
@@ -44,16 +52,29 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
   const now = today(trip)
 
   function newEvent(a: Activity, day: string, slot: Slot): TripEvent {
-    return { id: crypto.randomUUID(), kind: "activity", title: a.title, image: a.image, noPicture: a.noPicture, day, slot, time: null, note: "" }
+    return { id: crypto.randomUUID(), kind: "activity", title: a.title, day, slot, time: null, note: "" }
   }
   function schedule(a: Activity) {
     const day = now < trip.first || now > trip.last ? trip.first : now
     setDraft({ isNew: true, on: "calendar", item: newEvent(a, day, "afternoon") })
   }
+  function takeOff(e: TripEvent) {
+    setRemoved(e)
+    void removeEvent(e.id)
+  }
   function drop({ active, over }: DragEndEvent) {
     setDragging(null)
     const to = over?.data.current as { day: string; slot: Slot } | undefined
     const d = active.data.current as DragData
+    if (over?.id === ACTIVITY_LIST && d.from === "calendar") return takeOff(d.item)
+    const row = over?.data.current?.row as string | undefined
+    if (row && state) {
+      const list = state.activities.filter((a) => a.id !== d.item.id)
+      const at = state.activities.findIndex((a) => a.id === row)
+      if (d.from !== "list" || row === d.item.id || at < 0) return
+      list.splice(at, 0, d.item)
+      return void saveActivities(list)
+    }
     if (!to?.day) return
     if (d.from === "list") return void saveEvent(newEvent(d.item, to.day, to.slot))
     if (d.item.day === to.day && d.item.slot === to.slot) return
@@ -75,9 +96,11 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
 
         {!state ? !error && <p className="mt-8 text-sm text-muted-foreground">Loading…</p> : (
           <div className="mt-4 md:grid md:grid-cols-[200px_minmax(0,1fr)] md:gap-6">
-            <ActivityList activities={state.activities} trip={trip.id} onPick={schedule}
+            <ActivityList activities={state.activities} onPick={schedule}
+              removing={dragging?.from === "calendar"} removed={removed}
+              onUndo={() => { if (removed) void saveEvent(removed); setRemoved(null) }}
               onEdit={(item) => setDraft({ isNew: false, on: "list", item })}
-              onNew={() => setDraft({ isNew: true, on: "list", item: { id: crypto.randomUUID(), title: "", image: null, noPicture: false } })} />
+              onNew={() => setDraft({ isNew: true, on: "list", item: { id: crypto.randomUUID(), title: "" } })} />
             <section aria-label="Calendar"
               className="md:grid md:grid-cols-[auto_repeat(7,minmax(0,1fr))] md:grid-rows-[auto_repeat(3,minmax(9rem,auto))] md:self-start md:border-b">
               <div aria-hidden className="hidden md:row-span-4 md:grid md:grid-rows-subgrid">
@@ -92,17 +115,12 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
                     {fmtDay(day, { weekday: "short" })} <span className={cn(day !== now && "text-muted-foreground")}>{fmtDay(day, { day: "numeric" })}</span>
                     {day === now && <span className="ml-1.5 text-xs font-normal">Today</span>}
                   </h2>
-                  {weather[day] && (
-                    <p className="text-xs text-muted-foreground tabular-nums">
-                      <span className="whitespace-nowrap">{weather[day].high}° / {weather[day].low}°</span>{" "}
-                      <span className="whitespace-nowrap">{weather[day].text}</span>
-                    </p>
-                  )}
+                  {weather[day] && <WeatherLine weather={weather[day]} />}
                   </div>
                   {SLOTS.map((s) => (
                     <Cell key={s.id} day={day} slot={s.id} name={s.name}>
                       {state.events.filter((e) => e.day === day && e.slot === s.id).map((e) => (
-                        <EventItem key={e.id} event={e} trip={trip.id} onOpen={() => setDraft({ isNew: false, on: "calendar", item: e })} />
+                        <EventItem key={e.id} event={e} onRemove={() => takeOff(e)} onOpen={() => setDraft({ isNew: false, on: "calendar", item: e })} />
                       ))}
                     </Cell>
                   ))}
@@ -123,19 +141,19 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
         )}
       </DragOverlay>
       {draft && (
-        <ItemDialog key={draft.item.id} trip={trip.id} days={days} draft={draft} onClose={() => setDraft(null)}
+        <ItemDialog key={draft.item.id} days={days} draft={draft} onClose={() => setDraft(null)}
           onSave={(d) => { setDraft(null); void (d.on === "calendar" ? saveEvent(d.item) : saveActivity(d.item)) }}
-          onRemove={(d) => { setDraft(null); void (d.on === "calendar" ? removeEvent(d.item.id) : removeActivity(d.item.id)) }} />
+          onRemove={(d) => { setDraft(null); void (d.on === "calendar" ? takeOff(d.item) : removeActivity(d.item.id)) }} />
       )}
     </DndContext>
   )
 }
 
 // A sidebar on wide screens; a swipeable strip along the bottom on phones.
-function ActivityList({ activities, trip, onPick, onEdit, onNew }: {
-  activities: Activity[]; trip: string; onPick: (a: Activity) => void; onEdit: (a: Activity) => void; onNew: () => void
+function ActivityList({ activities, removing, removed, onUndo, onPick, onEdit, onNew }: {
+  activities: Activity[]; removing: boolean; removed: TripEvent | null; onUndo: () => void; onPick: (a: Activity) => void; onEdit: (a: Activity) => void; onNew: () => void
 }) {
-  const { setNodeRef } = useDroppable({ id: ACTIVITY_LIST })
+  const { setNodeRef, isOver } = useDroppable({ id: ACTIVITY_LIST })
   return (
     <section ref={setNodeRef} aria-label="Activities"
       className="fixed inset-x-0 bottom-0 z-10 border-t bg-background pb-[env(safe-area-inset-bottom)] md:sticky md:top-5 md:max-h-[calc(100svh-2.5rem)] md:self-start md:overflow-y-auto md:border-0 md:pb-0">
@@ -144,29 +162,54 @@ function ActivityList({ activities, trip, onPick, onEdit, onNew }: {
         <Button variant="outline" size="sm" onClick={onNew}>New</Button>
       </div>
       <p className="px-4 text-xs text-muted-foreground md:mt-1 md:px-0">
-        <span className="md:hidden">Tap to add, or hold and drag to a day.</span>
-        <span className="hidden md:inline">Drag onto a day, or click to add.</span>
+        {removing ? <span className={cn("font-medium", isOver && "text-destructive")}>Drop here to remove</span> : removed ? (
+          <span role="status">
+            Removed {removed.title}. <button onClick={onUndo} className="font-medium text-foreground underline underline-offset-2">Undo</button>
+          </span>
+        ) : (
+          <>
+            <span className="md:hidden">Tap to add, or hold and drag to a day.</span>
+            <span className="hidden md:inline">Drag onto a day, or click to add.</span>
+          </>
+        )}
       </p>
       <ul className="flex gap-2 overflow-x-auto px-4 py-3 md:mt-2 md:block md:divide-y md:overflow-visible md:border-y md:p-0">
-        {activities.map((a) => <ActivityRow key={a.id} activity={a} trip={trip} onPick={() => onPick(a)} onEdit={() => onEdit(a)} />)}
+        {activities.map((a, i) => <ActivityRow key={a.id} index={i} activity={a} onPick={() => onPick(a)} onEdit={() => onEdit(a)} />)}
       </ul>
     </section>
   )
 }
 
-function ActivityRow({ activity: a, trip, onPick, onEdit }: { activity: Activity; trip: string; onPick: () => void; onEdit: () => void }) {
-  const { setNodeRef, listeners, isDragging } = useDraggable({ id: `list:${a.id}`, data: { from: "list", item: a } satisfies DragData })
+function ActivityRow({ activity: a, index, onPick, onEdit }: { activity: Activity; index: number; onPick: () => void; onEdit: () => void }) {
+  const { setNodeRef, listeners, isDragging } = useDraggable({ id: `list:${a.id}`, data: { from: "list", item: a, index } satisfies DragData })
+  // A line shows where the dragged activity will land: before this row when moving up, after it when moving down.
+  const { setNodeRef: setRowRef, isOver, active } = useDroppable({ id: `row:${a.id}`, data: { row: a.id } })
+  const from = active?.data.current?.index as number | undefined
+  const line = !isOver || from === undefined || from === index ? null : from > index ? "before" : "after"
   return (
-    <li className={cn("flex shrink-0 items-center rounded-md border md:rounded-none md:border-0", isDragging && "opacity-40")}>
+    <li ref={setRowRef} className={cn("relative flex shrink-0 items-center rounded-md border md:rounded-none md:border-0", isDragging && "opacity-40")}>
+      {line && (
+        <span aria-hidden className={cn("absolute inset-y-0 w-0.5 bg-brand md:inset-x-0 md:inset-y-auto md:h-0.5 md:w-auto",
+          line === "before" ? "-left-1.5 md:-top-px" : "-right-1.5 md:-bottom-px")} />
+      )}
       <button ref={setNodeRef} {...listeners} onClick={onPick}
         className="flex min-w-0 flex-1 cursor-grab touch-manipulation items-center gap-2 py-1.5 pl-2.5 text-left text-sm select-none [-webkit-touch-callout:none] hover:text-brand md:pl-0">
-        {a.image && <Picture trip={trip} id={a.image} className="size-6 shrink-0 rounded-sm" />}
         <span className="truncate">{a.title}</span>
       </button>
       <Button variant="ghost" size="icon-sm" aria-label={`Edit ${a.title}`} className="text-muted-foreground" onClick={onEdit}>
         <PencilIcon className="size-3" />
       </Button>
     </li>
+  )
+}
+
+function WeatherLine({ weather: { high, low, text, icon: Icon } }: { weather: Weather }) {
+  return (
+    <p title={text} className="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums md:mt-0.5">
+      <Icon aria-hidden className="size-4 shrink-0 text-foreground/80" />
+      {high}° / {low}°
+      <span className="md:sr-only">{text}</span>
+    </p>
   )
 }
 
@@ -181,22 +224,29 @@ function Cell({ day, slot, name, children }: { day: string; slot: Slot; name: st
   )
 }
 
-function EventItem({ event: e, trip, onOpen }: { event: TripEvent; trip: string; onOpen: () => void }) {
+function EventItem({ event: e, onOpen, onRemove }: { event: TripEvent; onOpen: () => void; onRemove: () => void }) {
   const travel = e.kind === "travel"
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: `event:${e.id}`, data: { from: "calendar", item: e } satisfies DragData, disabled: travel })
   return (
+    <div className="group relative">
     <button ref={setNodeRef} {...listeners} onClick={onOpen}
       className={cn(
         "block w-full touch-manipulation overflow-hidden rounded-md text-left text-sm select-none [-webkit-touch-callout:none]",
         travel ? "px-1.5 py-1 text-brand" : "cursor-grab border bg-background hover:border-foreground/30",
         isDragging && "opacity-40",
       )}>
-      {e.image && <Picture trip={trip} id={e.image} className="h-20 w-full" />}
-      <span className={cn("block", !travel && "px-2 py-1")}>
+      <span className={cn("block", !travel && "py-1 pr-6 pl-2")}>
         {e.time && <span className={cn("block text-xs", !travel && "text-muted-foreground")}>{fmtTime(e.time)}</span>}
         <span className="block leading-snug break-words">{e.title}</span>
         {e.note && <span className="line-clamp-2 text-xs text-muted-foreground">{e.note}</span>}
       </span>
     </button>
+      {!travel && (
+        <Button variant="ghost" size="icon-xs" aria-label={`Remove ${e.title}`} onClick={onRemove}
+          className={cn("absolute right-0.5 bottom-0.5 text-muted-foreground md:pointer-fine:opacity-0 md:pointer-fine:group-hover:opacity-100 md:pointer-fine:focus-visible:opacity-100", isDragging && "hidden")}>
+          <XIcon />
+        </Button>
+      )}
+    </div>
   )
 }

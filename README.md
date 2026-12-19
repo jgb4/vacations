@@ -1,9 +1,9 @@
 # Vacations
 
-Password-protected shared trip calendars. Drag activities onto a day, add your own, attach pictures.
+Password-protected shared trip calendars. Drag activities onto a day, add your own.
 
 - `web/`: the site's source (React, Tailwind, shadcn/ui, dnd-kit). `npm install && npm run build` writes the built pages to the repo root, which GitHub Pages serves.
-- `worker/`: a Cloudflare Worker that checks the password and stores each trip in its own SQLite Durable Object (activities, calendar, pictures).
+- `worker/`: a Cloudflare Worker that checks the password and stores each trip in its own SQLite Durable Object (activities, calendar, lock page photo).
 - Weather comes from [Open-Meteo](https://open-meteo.com/), fetched by the browser.
 
 ## Run locally

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { getState, remove, save, SignedOut, type Activity, type TripEvent, type TripState } from "./api"
+import { getState, remove, save, saveOrder, SignedOut, type Activity, type TripEvent, type TripState } from "./api"
 
 const POLL_MS = 5000
 
@@ -58,6 +58,7 @@ export function useTrip(trip: string, onSignedOut: () => void) {
     state, error,
     saveEvent: (e: TripEvent) => change((s) => ({ ...s, events: upsert(s.events, e) }), () => save(trip, "events", e)),
     saveActivity: (a: Activity) => change((s) => ({ ...s, activities: upsert(s.activities, a) }), () => save(trip, "activities", a)),
+    saveActivities: (list: Activity[]) => change((s) => ({ ...s, activities: list }), () => saveOrder(trip, list.map((a) => a.id))),
     removeEvent: (id: string) => change((s) => ({ ...s, events: s.events.filter((e) => e.id !== id) }), () => remove(trip, "events", id)),
     removeActivity: (id: string) => change((s) => ({ ...s, activities: s.activities.filter((a) => a.id !== id) }), () => remove(trip, "activities", id)),
   }

@@ -1,20 +1,17 @@
-import { useRef, useState } from "react"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
-import { Picture } from "@/components/Picture"
-import { uploadPicture, type Activity, type TripEvent } from "@/lib/api"
+import type { Activity, TripEvent } from "@/lib/api"
 import { fmtDay, SLOTS, slotOf, type Slot } from "@/lib/trips"
 
 // What the dialog edits: an activity in the list, or (with `day`) something on the calendar.
 export type Draft = { isNew: boolean } & ({ on: "list"; item: Activity } | { on: "calendar"; item: TripEvent })
 
-export function ItemDialog({ trip, days, draft, onSave, onRemove, onClose }: {
-  trip: string
+export function ItemDialog({ days, draft, onSave, onRemove, onClose }: {
   days: string[]
   draft: Draft
   onSave: (d: Draft) => void
@@ -22,27 +19,12 @@ export function ItemDialog({ trip, days, draft, onSave, onRemove, onClose }: {
   onClose: () => void
 }) {
   const [item, setItem] = useState(draft.item)
-  const [uploading, setUploading] = useState(false)
-  const [error, setError] = useState("")
-  const file = useRef<HTMLInputElement>(null)
   const event = draft.on === "calendar" ? (item as TripEvent) : null
   const set = (patch: Partial<TripEvent>) => setItem((i) => ({ ...i, ...patch }))
 
-  async function pick(f: File | undefined) {
-    if (!f) return
-    setUploading(true); setError("")
-    try {
-      set({ image: await uploadPicture(trip, f), noPicture: false })
-    } catch (e) {
-      setError((e as Error).message)
-    } finally {
-      setUploading(false)
-    }
-  }
-
   function submit(e: React.FormEvent) {
     e.preventDefault()
-    if (uploading || !item.title.trim()) return
+    if (!item.title.trim()) return
     onSave({ ...draft, item: { ...item, title: item.title.trim() } } as Draft)
   }
 
@@ -98,33 +80,13 @@ export function ItemDialog({ trip, days, draft, onSave, onRemove, onClose }: {
             </>
           )}
 
-          <div className="grid gap-2">
-            <Label htmlFor="picture">Picture <span className="font-normal text-muted-foreground">(optional)</span></Label>
-            {item.image && !item.noPicture && <Picture trip={trip} id={item.image} className="h-32 w-full rounded-md" />}
-            <input ref={file} id="picture" type="file" accept="image/*" className="sr-only" tabIndex={-1}
-              onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = "" }} />
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="sm" disabled={uploading || item.noPicture} onClick={() => file.current?.click()}>
-                {uploading ? "Uploading…" : item.image ? "Replace" : "Choose picture"}
-              </Button>
-              {item.image && !item.noPicture && (
-                <Button type="button" variant="ghost" size="sm" disabled={uploading} onClick={() => set({ image: null })}>Remove</Button>
-              )}
-              <Label className="ml-auto font-normal">
-                <Checkbox checked={item.noPicture} disabled={uploading} onCheckedChange={(c) => set({ noPicture: c === true })} />
-                No picture
-              </Label>
-            </div>
-            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          </div>
-
           <DialogFooter className="mt-0">
             {!draft.isNew && (
               <Button type="button" variant="destructive" className="sm:mr-auto" onClick={() => onRemove(draft)}>
                 {event ? "Remove" : "Delete activity"}
               </Button>
             )}
-            <Button type="submit" disabled={uploading || !item.title.trim()}>
+            <Button type="submit" disabled={!item.title.trim()}>
               {draft.isNew ? (event ? "Add" : "Add activity") : "Save"}
             </Button>
           </DialogFooter>

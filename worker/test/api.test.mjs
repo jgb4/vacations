@@ -26,19 +26,25 @@ test("simultaneous edits both survive", async () => {
   s = await (await call(`${T}/events/t-b`, "DELETE", null, token)).json();
   assert.equal(s.events.filter((e) => e.id.startsWith("t-")).length, 0);
 });
+test("activities can be reordered, and new ones go last", async () => {
+  const list = async () => (await (await call(`${T}/state`, "GET", null, token)).json()).activities.map((a) => a.id);
+  const before = await list();
+  const moved = [...before.slice(1), before[0]];
+  await call(`${T}/order`, "PUT", { ids: moved }, token);
+  assert.deepEqual(await list(), moved);
+  await call(`${T}/activities/t-new`, "PUT", { title: "New" }, token);
+  assert.equal((await list()).at(-1), "t-new");
+  await call(`${T}/activities/t-new`, "DELETE", null, token);
+  await call(`${T}/order`, "PUT", { ids: before }, token);
+  assert.deepEqual(await list(), before);
+  assert.equal((await call(`${T}/order`, "PUT", { ids: "x" }, token)).status, 400);
+});
 test("rejects bad input", async () => {
   for (const bad of [{ day: "2026-12-26" }, { slot: "noon" }, { title: " " }])
     assert.equal((await call(`${T}/events/t-x`, "PUT", { ...ev, ...bad }, token)).status, 400);
   assert.equal((await call("/api/nope/state", "GET", null, token)).status, 404);
-  assert.equal((await call(`${T}/images`, "POST", new Uint8Array(9), token, { "Content-Type": "text/html" })).status, 415);
+  assert.equal((await call(`${T}/cover`, "PUT", new Uint8Array(9), token, { "Content-Type": "text/html" })).status, 415);
 });
 test("only a signed-in person can change the lock page photo", async () => {
   assert.equal((await call(`${T}/cover`, "PUT", new Uint8Array(9), "bad", { "Content-Type": "image/jpeg" })).status, 401);
-});
-test("pictures round-trip and need sign-in", async () => {
-  const bytes = new Uint8Array(1_200_000).fill(7);
-  const { id } = await (await call(`${T}/images`, "POST", bytes, token, { "Content-Type": "image/jpeg" })).json();
-  const r = await call(`${T}/images/${id}`, "GET", null, token);
-  assert.equal((await r.arrayBuffer()).byteLength, bytes.length);
-  assert.equal((await call(`${T}/images/${id}`)).status, 401);
 });

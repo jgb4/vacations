@@ -1,6 +1,6 @@
 import type { Slot } from "./trips"
 
-export type Activity = { id: string; title: string; image: string | null; noPicture: boolean }
+export type Activity = { id: string; title: string }
 export type TripEvent = Activity & { kind: "activity" | "travel"; day: string; slot: Slot; time: string | null; note: string }
 export type TripState = { activities: Activity[]; events: TripEvent[] }
 
@@ -39,33 +39,7 @@ export const coverUrl = (trip: string) => `${API}/api/${trip}/cover`
 export const getState = async (trip: string): Promise<TripState> => (await request(`${trip}/state`)).json()
 export const save = async (trip: string, kind: "activities" | "events", item: Activity): Promise<TripState> =>
   (await request(`${trip}/${kind}/${item.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item) })).json()
+export const saveOrder = async (trip: string, ids: string[]): Promise<TripState> =>
+  (await request(`${trip}/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) })).json()
 export const remove = async (trip: string, kind: "activities" | "events", id: string): Promise<TripState> =>
   (await request(`${trip}/${kind}/${id}`, { method: "DELETE" })).json()
-
-// Shrinks the photo in the browser (which also strips its location data), then uploads it.
-export async function uploadPicture(trip: string, file: File): Promise<string> {
-  const bmp = await createImageBitmap(file).catch(() => { throw new Error("Couldn't read that picture. Try a JPEG or PNG.") })
-  const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height))
-  const canvas = document.createElement("canvas")
-  canvas.width = Math.max(1, Math.round(bmp.width * scale))
-  canvas.height = Math.max(1, Math.round(bmp.height * scale))
-  const ctx = canvas.getContext("2d")!
-  ctx.fillStyle = "#fff"
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height)
-  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.8))
-  if (!blob) throw new Error("Couldn't read that picture. Try a JPEG or PNG.")
-  return (await (await request(`${trip}/images`, { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob })).json()).id
-}
-
-// Pictures need the sign-in header, so <img src> can't load them directly.
-const pictures = new Map<string, Promise<string>>()
-export function pictureUrl(trip: string, id: string) {
-  let p = pictures.get(id)
-  if (!p) {
-    p = request(`${trip}/images/${id}`).then((r) => r.blob()).then((b) => URL.createObjectURL(b))
-    p.catch(() => pictures.delete(id))
-    pictures.set(id, p)
-  }
-  return p
-}
