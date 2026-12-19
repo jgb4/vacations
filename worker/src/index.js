@@ -104,8 +104,9 @@ export class Trip extends DurableObject {
       DELETE FROM meta WHERE k = 'home';
     `);
     for (const table of ["activities", "events"]) {
-      if (!this.sql.exec(`PRAGMA table_info(${table})`).toArray().some((c) => c.name === "just_dad"))
-        this.sql.exec(`ALTER TABLE ${table} ADD COLUMN just_dad INTEGER`);
+      const has = this.sql.exec(`PRAGMA table_info(${table})`).toArray().map((c) => c.name);
+      for (const column of ["just_dad", "just_mom"])
+        if (!has.includes(column)) this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} INTEGER`);
     }
   }
 
@@ -119,18 +120,19 @@ export class Trip extends DurableObject {
 
   state(trip) {
     this.seed(trip);
-    const row = ({ just_dad, ...r }) => ({ ...r, justDad: !!just_dad });
+    const row = ({ just_dad, just_mom, ...r }) => ({ ...r, justDad: !!just_dad, justMom: !!just_mom });
     return {
-      activities: this.sql.exec("SELECT id, title, just_dad FROM activities ORDER BY created, id").toArray().map(row),
-      events: this.sql.exec("SELECT id, kind, title, day, slot, time, note, just_dad FROM events ORDER BY day, time IS NULL, time, created, id").toArray().map(row),
+      activities: this.sql.exec("SELECT id, title, just_dad, just_mom FROM activities ORDER BY created, id").toArray().map(row),
+      events: this.sql.exec("SELECT id, kind, title, day, slot, time, note, just_dad, just_mom FROM events ORDER BY day, time IS NULL, time, created, id").toArray().map(row),
     };
   }
 
   putActivity(trip, a) {
     this.seed(trip);
-    this.sql.exec(`INSERT INTO activities (id, title, just_dad, no_picture, created) VALUES (?, ?, ?, 0, ?)
-      ON CONFLICT (id) DO UPDATE SET title = excluded.title, just_dad = COALESCE(excluded.just_dad, just_dad)`,
-      a.id, a.title, a.justDad, Date.now());
+    this.sql.exec(`INSERT INTO activities (id, title, just_dad, just_mom, no_picture, created) VALUES (?, ?, ?, ?, 0, ?)
+      ON CONFLICT (id) DO UPDATE SET title = excluded.title,
+        just_dad = COALESCE(excluded.just_dad, just_dad), just_mom = COALESCE(excluded.just_mom, just_mom)`,
+      a.id, a.title, a.justDad, a.justMom, Date.now());
     return this.state(trip);
   }
 
@@ -141,10 +143,11 @@ export class Trip extends DurableObject {
   }
 
   putEvent(trip, e) {
-    this.sql.exec(`INSERT INTO events (id, kind, title, day, slot, time, note, just_dad, no_picture, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+    this.sql.exec(`INSERT INTO events (id, kind, title, day, slot, time, note, just_dad, just_mom, no_picture, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
       ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, title = excluded.title, day = excluded.day, slot = excluded.slot,
-        time = excluded.time, note = excluded.note, just_dad = COALESCE(excluded.just_dad, just_dad)`,
-      e.id, e.kind, e.title, e.day, e.slot, e.time, e.note, e.justDad, Date.now());
+        time = excluded.time, note = excluded.note,
+        just_dad = COALESCE(excluded.just_dad, just_dad), just_mom = COALESCE(excluded.just_mom, just_mom)`,
+      e.id, e.kind, e.title, e.day, e.slot, e.time, e.note, e.justDad, e.justMom, Date.now());
     return this.state(trip);
   }
 
@@ -182,7 +185,9 @@ function cleanActivity(id, b) {
   const title = String(b.title ?? "").trim().slice(0, 80);
   if (!title) throw new Bad("Give it a name.");
   // Left out (null) means "keep what it was", so a page opened before this existed can't clear it.
-  return { id, title, justDad: typeof b.justDad === "boolean" ? Number(b.justDad) : null };
+  // Only one of the two can be on: turning one on turns the other off.
+  const flag = (on, other) => (on === true ? 1 : other === true || on === false ? 0 : null);
+  return { id, title, justDad: flag(b.justDad, b.justMom), justMom: flag(b.justMom, b.justDad) };
 }
 function cleanEvent(trip, id, b) {
   const day = String(b.day);

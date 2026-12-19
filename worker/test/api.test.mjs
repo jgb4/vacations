@@ -47,6 +47,18 @@ test("Just Dad is saved, and kept when a save leaves it out", async () => {
   assert.equal(await put({ justDad: false }), false);
   await call(`${T}/events/t-dad`, "DELETE", null, token);
 });
+test("Just Mom is saved, and swaps with Just Dad", async () => {
+  const put = async (extra) => {
+    const e = (await (await call(`${T}/events/t-mom`, "PUT", { ...ev, ...extra }, token)).json()).events.find((x) => x.id === "t-mom");
+    return [e.justDad, e.justMom];
+  };
+  assert.deepEqual(await put({ justDad: false, justMom: true }), [false, true]);
+  assert.deepEqual(await put({}), [false, true]);
+  assert.deepEqual(await put({ justDad: false }), [false, true]);
+  assert.deepEqual(await put({ justDad: true }), [true, false]);
+  assert.deepEqual(await put({ justDad: false, justMom: false }), [false, false]);
+  await call(`${T}/events/t-mom`, "DELETE", null, token);
+});
 test("rejects bad input", async () => {
   for (const bad of [{ day: "2026-12-26" }, { slot: "noon" }, { title: " " }])
     assert.equal((await call(`${T}/events/t-x`, "PUT", { ...ev, ...bad }, token)).status, 400);

@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
-import type { Activity, TripEvent } from "@/lib/api"
+import { JUST, type Activity, type TripEvent } from "@/lib/api"
 import { fmtDay, SLOTS, slotOf, type Slot } from "@/lib/trips"
 
 // What the dialog edits: an activity in the list, or (with `day`) something on the calendar.
@@ -82,10 +82,14 @@ export function ItemDialog({ days, draft, onSave, onRemove, onClose }: {
           )}
 
           {event?.kind !== "travel" && (
-            <Label className="w-fit font-normal">
-              <Checkbox checked={item.justDad} onCheckedChange={(c) => set({ justDad: c === true })} />
-              Just Dad
-            </Label>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {JUST.map((j) => (
+                <Label key={j.key} className="font-normal">
+                  <Checkbox checked={item[j.key]} onCheckedChange={(c) => set({ justDad: false, justMom: false, [j.key]: c === true })} />
+                  {j.label}
+                </Label>
+              ))}
+            </div>
           )}
 
           <DialogFooter className="mt-0">

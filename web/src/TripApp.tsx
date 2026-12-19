@@ -7,7 +7,7 @@ import { PencilIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ItemDialog, type Draft } from "@/components/ItemDialog"
 import { Login } from "@/components/Login"
-import { coverUrl, getToken, type Activity, type TripEvent } from "@/lib/api"
+import { coverUrl, getToken, justFor, type Activity, type TripEvent } from "@/lib/api"
 import { fmtDay, fmtTime, SLOTS, slotOf, today, tripDays, type Slot, type Trip } from "@/lib/trips"
 import { useTrip } from "@/lib/useTrip"
 import { useWeather, type Weather } from "@/lib/useWeather"
@@ -52,7 +52,7 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
   const now = today(trip)
 
   function newEvent(a: Activity, day: string, slot: Slot): TripEvent {
-    return { id: crypto.randomUUID(), kind: "activity", title: a.title, justDad: a.justDad, day, slot, time: null, note: "" }
+    return { id: crypto.randomUUID(), kind: "activity", title: a.title, justDad: a.justDad, justMom: a.justMom, day, slot, time: null, note: "" }
   }
   function schedule(a: Activity) {
     const day = now < trip.first || now > trip.last ? trip.first : now
@@ -100,7 +100,7 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
               removing={dragging?.from === "calendar"} removed={removed}
               onUndo={() => { if (removed) void saveEvent(removed); setRemoved(null) }}
               onEdit={(item) => setDraft({ isNew: false, on: "list", item })}
-              onNew={() => setDraft({ isNew: true, on: "list", item: { id: crypto.randomUUID(), title: "", justDad: false } })} />
+              onNew={() => setDraft({ isNew: true, on: "list", item: { id: crypto.randomUUID(), title: "", justDad: false, justMom: false } })} />
             <section aria-label="Calendar"
               className="md:grid md:grid-cols-[auto_repeat(7,minmax(0,1fr))] md:grid-rows-[auto_repeat(3,minmax(9rem,auto))] md:self-start md:border-b">
               <div aria-hidden className="hidden md:row-span-4 md:grid md:grid-rows-subgrid">
@@ -182,6 +182,7 @@ function ActivityList({ activities, removing, removed, onUndo, onPick, onEdit, o
 
 function ActivityRow({ activity: a, index, onPick, onEdit }: { activity: Activity; index: number; onPick: () => void; onEdit: () => void }) {
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: `list:${a.id}`, data: { from: "list", item: a, index } satisfies DragData })
+  const just = justFor(a)
   // A line shows where the dragged activity will land: before this row when moving up, after it when moving down.
   const { setNodeRef: setRowRef, isOver, active } = useDroppable({ id: `row:${a.id}`, data: { row: a.id } })
   const from = active?.data.current?.index as number | undefined
@@ -195,7 +196,7 @@ function ActivityRow({ activity: a, index, onPick, onEdit }: { activity: Activit
       <button ref={setNodeRef} {...listeners} onClick={onPick}
         className="flex min-w-0 flex-1 cursor-grab touch-manipulation items-center gap-2 py-1.5 pl-2.5 text-left text-sm select-none [-webkit-touch-callout:none] hover:text-brand md:pl-0">
         <span className="truncate">{a.title}</span>
-        {a.justDad && <span title="Just Dad" className="just-dad shrink-0 rounded-sm border px-1 text-xs text-muted-foreground">Dad</span>}
+        {just && <span title={just.label} className={cn("shrink-0 rounded-sm border px-1 text-xs text-muted-foreground", just.highlight)}>{just.tag}</span>}
       </button>
       <Button variant="ghost" size="icon-sm" aria-label={`Edit ${a.title}`} className="text-muted-foreground" onClick={onEdit}>
         <PencilIcon className="size-3" />
@@ -227,25 +228,26 @@ function Cell({ day, slot, name, children }: { day: string; slot: Slot; name: st
 
 function EventItem({ event: e, onOpen, onRemove }: { event: TripEvent; onOpen: () => void; onRemove: () => void }) {
   const travel = e.kind === "travel"
+  const just = justFor(e)
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: `event:${e.id}`, data: { from: "calendar", item: e } satisfies DragData, disabled: travel })
   return (
     <div className="group relative">
     <button ref={setNodeRef} {...listeners} onClick={onOpen}
       className={cn(
         "block w-full touch-manipulation overflow-hidden rounded-md text-left text-sm select-none [-webkit-touch-callout:none]",
-        travel ? "px-1.5 py-1 text-brand" : cn("cursor-grab border", e.justDad ? "just-dad" : "bg-background hover:border-foreground/30"),
+        travel ? "px-1.5 py-1 text-brand" : cn("cursor-grab border", just ? just.highlight : "bg-background hover:border-foreground/30"),
         isDragging && "opacity-40",
       )}>
       <span className={cn("block", !travel && "py-1 pr-6 pl-2")}>
         {e.time && <span className={cn("block text-xs", !travel && "text-muted-foreground")}>{fmtTime(e.time)}</span>}
         <span className="block leading-snug break-words">{e.title}</span>
-        {e.justDad && !travel && <span className="block text-xs text-muted-foreground">Just Dad</span>}
+        {just && !travel && <span className="-mr-5 block text-xs whitespace-nowrap text-muted-foreground">{just.label}</span>}
         {e.note && <span className="line-clamp-2 text-xs text-muted-foreground">{e.note}</span>}
       </span>
     </button>
       {!travel && (
         <Button variant="ghost" size="icon-xs" aria-label={`Remove ${e.title}`} onClick={onRemove}
-          className={cn("absolute right-0.5 bottom-0.5 text-muted-foreground md:pointer-fine:opacity-0 md:pointer-fine:group-hover:opacity-100 md:pointer-fine:focus-visible:opacity-100", isDragging && "hidden")}>
+          className={cn("absolute top-0.5 right-0.5 text-muted-foreground md:pointer-fine:opacity-0 md:pointer-fine:group-hover:opacity-100 md:pointer-fine:focus-visible:opacity-100", isDragging && "hidden")}>
           <XIcon />
         </Button>
       )}

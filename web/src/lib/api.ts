@@ -1,6 +1,13 @@
 import type { Slot } from "./trips"
 
-export type Activity = { id: string; title: string; justDad: boolean }
+export type Activity = { id: string; title: string; justDad: boolean; justMom: boolean }
+// Activities for one person. At most one is on; each has its own highlight in index.css.
+export const JUST = [
+  { key: "justDad", label: "Just Dad", tag: "Dad", highlight: "just-dad" },
+  { key: "justMom", label: "Just Mom/Gaga", tag: "Mom/Gaga", highlight: "just-mom" },
+] as const
+export const justFor = (a: Activity) => JUST.find((j) => a[j.key])
+
 export type TripEvent = Activity & { kind: "activity" | "travel"; day: string; slot: Slot; time: string | null; note: string }
 export type TripState = { activities: Activity[]; events: TripEvent[] }
 

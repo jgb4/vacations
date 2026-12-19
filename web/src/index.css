@@ -151,3 +151,11 @@
     linear-gradient(100deg, var(--rainbow)) border-box;
 }
 .dark .just-dad { --rl: 0.7; --rc: 0.1; }
+
+/* "Just Mom/Gaga": the same treatment in light pink. */
+.just-mom {
+  --pink: oklch(0.82 0.09 355);
+  border-color: var(--pink);
+  background: color-mix(in oklch, var(--pink) 16%, var(--background));
+}
+.dark .just-mom { --pink: oklch(0.72 0.09 355); }
