@@ -70,12 +70,6 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
         <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-lg font-semibold tracking-tight">{trip.name}</h1>
           <p className="text-sm text-muted-foreground">{range}</p>
-          {state?.home && (
-            <p className="w-full text-sm">
-              <span className="font-medium">{state.home.title}</span>
-              {state.home.note && <span className="text-muted-foreground"> · {state.home.note}</span>}
-            </p>
-          )}
         </header>
         <p role="alert" className={cn("mt-2 text-sm text-destructive", !error && "hidden")}>{error}</p>
 

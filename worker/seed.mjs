@@ -1,5 +1,5 @@
 // Also uploads cover.local.jpg, if present, as the lock page photo (public: shown before sign-in).
-// Saves the homebase and travel events in seed.local.json (git-ignored: names, address, times).
+// Saves the travel events in seed.local.json (git-ignored: names and times).
 // PASSWORD='...' API=https://... node seed.mjs      Safe to re-run: same ids are updated.
 import { existsSync, readFileSync } from "node:fs";
 const { API = "http://localhost:8787", PASSWORD: password } = process.env;
@@ -10,8 +10,7 @@ const call = async (path, method, body, token) => {
   return j;
 };
 const { token } = await call("/api/login", "POST", { password });
-const { trip, home, events } = JSON.parse(readFileSync(new URL("./seed.local.json", import.meta.url)));
-if (home) await call(`/api/${trip}/home`, "PUT", home, token);
+const { trip, events } = JSON.parse(readFileSync(new URL("./seed.local.json", import.meta.url)));
 for (const { id, ...e } of events) await call(`/api/${trip}/events/${id}`, "PUT", e, token);
 const cover = new URL("./cover.local.jpg", import.meta.url);
 if (existsSync(cover)) {

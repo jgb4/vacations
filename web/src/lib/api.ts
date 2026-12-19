@@ -2,7 +2,7 @@ import type { Slot } from "./trips"
 
 export type Activity = { id: string; title: string; image: string | null; noPicture: boolean }
 export type TripEvent = Activity & { kind: "activity" | "travel"; day: string; slot: Slot; time: string | null; note: string }
-export type TripState = { home: { title: string; note: string } | null; activities: Activity[]; events: TripEvent[] }
+export type TripState = { activities: Activity[]; events: TripEvent[] }
 
 // The API (Cloudflare Worker) checks the password and stores the calendar.
 const API = location.hostname === "localhost"

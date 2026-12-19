@@ -20,7 +20,7 @@ Password-protected shared trip calendars. Drag activities onto a day, add your o
     PASSWORD='...' node make-secrets.mjs > secrets.local.json
     npx wrangler deploy
     npx wrangler secret bulk secrets.local.json
-    API=https://<worker address> PASSWORD='...' node seed.mjs   # homebase and travel, from seed.local.json
+    API=https://<worker address> PASSWORD='...' node seed.mjs   # travel, from seed.local.json
 
 ## Add a trip
 

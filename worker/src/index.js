@@ -1,7 +1,6 @@
 // Vacations API (Cloudflare Worker + one SQLite Durable Object per trip)
 // - POST   /api/login                     password -> session token (checked here, never in the browser)
-// - GET    /api/:trip/state               { home, activities, events }
-// - PUT    /api/:trip/home                homebase { title, note }, shown in the page header
+// - GET    /api/:trip/state               { activities, events }
 // - PUT    /api/:trip/activities/:id      create or update a draggable activity
 // - PUT    /api/:trip/events/:id          create or update something on the calendar
 // - DELETE /api/:trip/(activities|events)/:id
@@ -77,7 +76,6 @@ export default {
         if (!img) return json({ error: "Not found" }, 404);
         return new Response(img.data, { headers: { "Content-Type": img.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable", ...cors } });
       }
-      if (route === "PUT home" && id === undefined) return json(await db.putHome(trip, cleanHome(await body(req))));
       if (!/^[\w-]{1,40}$/.test(id || "")) return json({ error: "Not found" }, 404);
       if (route === "PUT activities") return json(await db.putActivity(trip, cleanActivity(id, await body(req))));
       if (route === "PUT events") return json(await db.putEvent(trip, cleanEvent(TRIPS[trip], id, await body(req))));
@@ -102,6 +100,7 @@ export class Trip extends DurableObject {
       CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, type TEXT NOT NULL, data BLOB NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS tries (ip TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+      DELETE FROM meta WHERE k = 'home'; -- the homebase line was removed
     `);
   }
 
@@ -116,17 +115,10 @@ export class Trip extends DurableObject {
   state(trip) {
     this.seed(trip);
     const row = ({ no_picture, ...r }) => ({ ...r, noPicture: !!no_picture });
-    const home = this.sql.exec("SELECT v FROM meta WHERE k = 'home'").toArray()[0];
     return {
-      home: home ? JSON.parse(home.v) : null,
       activities: this.sql.exec("SELECT * FROM activities ORDER BY created, id").toArray().map(row),
       events: this.sql.exec("SELECT * FROM events ORDER BY day, time IS NULL, time, created, id").toArray().map(row),
     };
-  }
-
-  putHome(trip, home) {
-    this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('home', ?)", JSON.stringify(home));
-    return this.state(trip);
   }
 
   putActivity(trip, a) {
@@ -192,11 +184,6 @@ function cleanActivity(id, b) {
   const noPicture = b.noPicture ? 1 : 0;
   const image = !noPicture && /^[\w-]{1,40}$/.test(b.image || "") ? b.image : null;
   return { id, title, image, noPicture };
-}
-function cleanHome(b) {
-  const title = String(b.title ?? "").trim().slice(0, 80);
-  if (!title) throw new Bad("Give it a name.");
-  return { title, note: String(b.note ?? "").trim().slice(0, 200) };
 }
 function cleanEvent(trip, id, b) {
   const day = String(b.day);
