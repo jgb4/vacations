@@ -39,6 +39,14 @@ test("activities can be reordered, and new ones go last", async () => {
   assert.deepEqual(await list(), before);
   assert.equal((await call(`${T}/order`, "PUT", { ids: "x" }, token)).status, 400);
 });
+test("Just Dad is saved, and kept when a save leaves it out", async () => {
+  const put = async (extra) => (await (await call(`${T}/events/t-dad`, "PUT", { ...ev, ...extra }, token)).json()).events.find((e) => e.id === "t-dad").justDad;
+  assert.equal(await put({}), false);
+  assert.equal(await put({ justDad: true }), true);
+  assert.equal(await put({}), true);
+  assert.equal(await put({ justDad: false }), false);
+  await call(`${T}/events/t-dad`, "DELETE", null, token);
+});
 test("rejects bad input", async () => {
   for (const bad of [{ day: "2026-12-26" }, { slot: "noon" }, { title: " " }])
     assert.equal((await call(`${T}/events/t-x`, "PUT", { ...ev, ...bad }, token)).status, 400);

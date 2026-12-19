@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -78,6 +79,13 @@ export function ItemDialog({ days, draft, onSave, onRemove, onClose }: {
                 <Textarea id="note" rows={2} maxLength={500} value={event.note} onChange={(e) => set({ note: e.target.value })} />
               </div>
             </>
+          )}
+
+          {event?.kind !== "travel" && (
+            <Label className="w-fit font-normal">
+              <Checkbox checked={item.justDad} onCheckedChange={(c) => set({ justDad: c === true })} />
+              Just Dad
+            </Label>
           )}
 
           <DialogFooter className="mt-0">

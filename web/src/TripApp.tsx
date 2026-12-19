@@ -52,7 +52,7 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
   const now = today(trip)
 
   function newEvent(a: Activity, day: string, slot: Slot): TripEvent {
-    return { id: crypto.randomUUID(), kind: "activity", title: a.title, day, slot, time: null, note: "" }
+    return { id: crypto.randomUUID(), kind: "activity", title: a.title, justDad: a.justDad, day, slot, time: null, note: "" }
   }
   function schedule(a: Activity) {
     const day = now < trip.first || now > trip.last ? trip.first : now
@@ -100,7 +100,7 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
               removing={dragging?.from === "calendar"} removed={removed}
               onUndo={() => { if (removed) void saveEvent(removed); setRemoved(null) }}
               onEdit={(item) => setDraft({ isNew: false, on: "list", item })}
-              onNew={() => setDraft({ isNew: true, on: "list", item: { id: crypto.randomUUID(), title: "" } })} />
+              onNew={() => setDraft({ isNew: true, on: "list", item: { id: crypto.randomUUID(), title: "", justDad: false } })} />
             <section aria-label="Calendar"
               className="md:grid md:grid-cols-[auto_repeat(7,minmax(0,1fr))] md:grid-rows-[auto_repeat(3,minmax(9rem,auto))] md:self-start md:border-b">
               <div aria-hidden className="hidden md:row-span-4 md:grid md:grid-rows-subgrid">
@@ -195,6 +195,7 @@ function ActivityRow({ activity: a, index, onPick, onEdit }: { activity: Activit
       <button ref={setNodeRef} {...listeners} onClick={onPick}
         className="flex min-w-0 flex-1 cursor-grab touch-manipulation items-center gap-2 py-1.5 pl-2.5 text-left text-sm select-none [-webkit-touch-callout:none] hover:text-brand md:pl-0">
         <span className="truncate">{a.title}</span>
+        {a.justDad && <span title="Just Dad" className="just-dad shrink-0 rounded-sm border px-1 text-xs text-muted-foreground">Dad</span>}
       </button>
       <Button variant="ghost" size="icon-sm" aria-label={`Edit ${a.title}`} className="text-muted-foreground" onClick={onEdit}>
         <PencilIcon className="size-3" />
@@ -232,12 +233,13 @@ function EventItem({ event: e, onOpen, onRemove }: { event: TripEvent; onOpen: (
     <button ref={setNodeRef} {...listeners} onClick={onOpen}
       className={cn(
         "block w-full touch-manipulation overflow-hidden rounded-md text-left text-sm select-none [-webkit-touch-callout:none]",
-        travel ? "px-1.5 py-1 text-brand" : "cursor-grab border bg-background hover:border-foreground/30",
+        travel ? "px-1.5 py-1 text-brand" : cn("cursor-grab border", e.justDad ? "just-dad" : "bg-background hover:border-foreground/30"),
         isDragging && "opacity-40",
       )}>
       <span className={cn("block", !travel && "py-1 pr-6 pl-2")}>
         {e.time && <span className={cn("block text-xs", !travel && "text-muted-foreground")}>{fmtTime(e.time)}</span>}
         <span className="block leading-snug break-words">{e.title}</span>
+        {e.justDad && !travel && <span className="block text-xs text-muted-foreground">Just Dad</span>}
         {e.note && <span className="line-clamp-2 text-xs text-muted-foreground">{e.note}</span>}
       </span>
     </button>

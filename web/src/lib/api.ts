@@ -1,6 +1,6 @@
 import type { Slot } from "./trips"
 
-export type Activity = { id: string; title: string }
+export type Activity = { id: string; title: string; justDad: boolean }
 export type TripEvent = Activity & { kind: "activity" | "travel"; day: string; slot: Slot; time: string | null; note: string }
 export type TripState = { activities: Activity[]; events: TripEvent[] }
 

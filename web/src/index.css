@@ -139,3 +139,15 @@
 @media (pointer: coarse) {
   select, input, textarea { font-size: 16px !important; }
 }
+
+/* "Just Dad": a soft rainbow outline over a faint wash of the same colors. */
+.just-dad {
+  --rainbow: oklch(var(--rl) var(--rc) 20), oklch(var(--rl) var(--rc) 70), oklch(var(--rl) var(--rc) 130), oklch(var(--rl) var(--rc) 200), oklch(var(--rl) var(--rc) 260), oklch(var(--rl) var(--rc) 320);
+  --rl: 0.78;
+  --rc: 0.11;
+  border-color: transparent;
+  background:
+    linear-gradient(color-mix(in oklch, var(--background) 88%, transparent) 0 0) padding-box,
+    linear-gradient(100deg, var(--rainbow)) border-box;
+}
+.dark .just-dad { --rl: 0.7; --rc: 0.1; }
