@@ -1,0 +1,14 @@
+name = "vacations-api"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://jgb4.github.io,http://localhost:4320"
+
+[[durable_objects.bindings]]
+name = "TRIP"
+class_name = "Trip"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Trip"]

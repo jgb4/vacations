@@ -1,0 +1,41 @@
+// Runs against `npm run dev` with PASSWORD set: PASSWORD='...' npm test
+import test from "node:test";
+import assert from "node:assert/strict";
+const API = process.env.API || "http://localhost:8787";
+const T = "/api/2026-naples";
+const call = (path, method = "GET", body, token, headers = {}) =>
+  fetch(API + path, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...headers }, body: body && (body instanceof Uint8Array ? body : JSON.stringify(body)) });
+const token = (await (await call("/api/login", "POST", { password: process.env.PASSWORD })).json()).token;
+const ev = { title: "Test", day: "2026-12-20", slot: "morning" };
+
+test("needs the password", async () => {
+  assert.equal((await call("/api/login", "POST", { password: "nope" })).status, 401);
+  assert.equal((await call(`${T}/state`)).status, 401);
+  assert.equal((await call(`${T}/state`, "GET", null, `${Date.now() + 1e9}.bad`)).status, 401);
+  assert.ok(token);
+});
+test("starter activities are there", async () => {
+  const s = await (await call(`${T}/state`, "GET", null, token)).json();
+  assert.ok(s.activities.some((a) => a.title === "Naples Zoo"));
+});
+test("simultaneous edits both survive", async () => {
+  await Promise.all(["t-a", "t-b"].map((id) => call(`${T}/events/${id}`, "PUT", ev, token)));
+  let s = await (await call(`${T}/state`, "GET", null, token)).json();
+  assert.equal(s.events.filter((e) => e.id === "t-a" || e.id === "t-b").length, 2);
+  await call(`${T}/events/t-a`, "DELETE", null, token);
+  s = await (await call(`${T}/events/t-b`, "DELETE", null, token)).json();
+  assert.equal(s.events.filter((e) => e.id.startsWith("t-")).length, 0);
+});
+test("rejects bad input", async () => {
+  for (const bad of [{ day: "2026-12-26" }, { slot: "noon" }, { title: " " }])
+    assert.equal((await call(`${T}/events/t-x`, "PUT", { ...ev, ...bad }, token)).status, 400);
+  assert.equal((await call("/api/nope/state", "GET", null, token)).status, 404);
+  assert.equal((await call(`${T}/images`, "POST", new Uint8Array(9), token, { "Content-Type": "text/html" })).status, 415);
+});
+test("pictures round-trip and need sign-in", async () => {
+  const bytes = new Uint8Array(1_200_000).fill(7);
+  const { id } = await (await call(`${T}/images`, "POST", bytes, token, { "Content-Type": "image/jpeg" })).json();
+  const r = await call(`${T}/images/${id}`, "GET", null, token);
+  assert.equal((await r.arrayBuffer()).byteLength, bytes.length);
+  assert.equal((await call(`${T}/images/${id}`)).status, 401);
+});
