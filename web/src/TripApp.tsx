@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react"
+import { Fragment, useCallback, useEffect, useState } from "react"
 import {
-  closestCenter, DndContext, DragOverlay, MouseSensor, pointerWithin, TouchSensor, useDraggable, useDroppable, useSensor, useSensors,
+  closestCenter, DndContext, DragOverlay, MouseSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors,
   type CollisionDetection, type DragEndEvent,
 } from "@dnd-kit/core"
 import { PencilIcon, XIcon } from "lucide-react"
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { ItemDialog, type Draft } from "@/components/ItemDialog"
 import { Login } from "@/components/Login"
 import { coverUrl, getToken, justFor, type Activity, type TripEvent } from "@/lib/api"
+import { EasyTouchSensor } from "@/lib/EasyTouchSensor"
 import { fmtDay, fmtTime, SLOTS, slotOf, today, tripDays, type Slot, type Trip } from "@/lib/trips"
 import { useTrip } from "@/lib/useTrip"
 import { useWeather, type Weather } from "@/lib/useWeather"
@@ -19,7 +20,10 @@ type DragData = { from: "list"; item: Activity; index: number } | { from: "calen
 
 // On phones the activity list floats over the calendar: a drop on it is never a drop on the day behind it.
 const collide: CollisionDetection = (args) => {
-  const hits = pointerWithin(args)
+  let hits = pointerWithin(args)
+  // With the week sheet up (phones), the calendar behind it isn't a target.
+  if (args.droppableContainers.some((c) => c.data.current?.sheet))
+    hits = hits.filter((h) => h.id === ACTIVITY_LIST || h.data?.droppableContainer.data.current?.sheet)
   if (!hits.some((h) => h.id === ACTIVITY_LIST)) return hits
   // Over the list, an activity lands on the nearest row (reorder); a calendar item lands on the list itself (remove).
   if ((args.active.data.current as DragData).from === "calendar") return hits.filter((h) => h.id === ACTIVITY_LIST)
@@ -39,6 +43,7 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
   const weather = useWeather(trip)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [dragging, setDragging] = useState<DragData | null>(null)
+  const [phone, setPhone] = useState(false) // as of the last drag
   const [removed, setRemoved] = useState<Removed | null>(null) // offered for Undo
   useEffect(() => {
     if (!removed) return
@@ -47,7 +52,7 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
   }, [removed])
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }), // hold to drag, swipe to scroll
+    useSensor(EasyTouchSensor),
   )
   const days = tripDays(trip)
   const now = today(trip)
@@ -69,8 +74,10 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
     setRemoved({ title: a.title, undo: () => void saveActivity(a).then(() => saveActivities(before)) })
     void removeActivity(a.id)
   }
-  function drop({ active, over }: DragEndEvent) {
+  function drop({ active, over, delta }: DragEndEvent) {
     setDragging(null)
+    // The week sheet opens under the finger, so letting go without moving must not count as a drop.
+    if (phone && Math.hypot(delta.x, delta.y) < 12) return
     const to = over?.data.current as { day: string; slot: Slot } | undefined
     const d = active.data.current as DragData
     if (over?.id === ACTIVITY_LIST && d.from === "calendar") return takeOff(d.item)
@@ -87,14 +94,16 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
     if (d.item.day === to.day && d.item.slot === to.slot) return
     // Keep the time only if it still fits the new part of the day.
     const time = d.item.time && slotOf(d.item.time) === to.slot ? d.item.time : null
-    void saveEvent({ ...d.item, ...to, time })
+    void saveEvent({ ...d.item, day: to.day, slot: to.slot, time })
   }
 
   const range = `${fmtDay(trip.first, { month: "short", day: "numeric" })} – ${fmtDay(trip.last, { month: "short", day: "numeric", year: "numeric" })}`
   return (
     <DndContext sensors={sensors} collisionDetection={collide}
-      onDragStart={(e) => setDragging(e.active.data.current as DragData)} onDragEnd={drop} onDragCancel={() => setDragging(null)}>
-      <main className="mx-auto max-w-[1440px] px-4 pt-5 pb-40 md:px-6 md:pb-8">
+      // On phones the whole week is on screen during a drag, so only the activity strip may scroll.
+      autoScroll={phone ? { canScroll: (el) => el !== document.scrollingElement } : true}
+      onDragStart={(e) => { setPhone(!matchMedia("(min-width: 48rem)").matches); setDragging(e.active.data.current as DragData) }} onDragEnd={drop} onDragCancel={() => setDragging(null)}>
+      <main className="mx-auto max-w-[1440px] px-4 pt-5 pb-44 md:px-6 md:pb-8">
         <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-lg font-semibold tracking-tight">{trip.name}</h1>
           <p className="text-sm text-muted-foreground">{range}</p>
@@ -107,6 +116,7 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
               removing={dragging?.from === "calendar"} removed={removed}
               onUndo={() => { removed?.undo(); setRemoved(null) }}
               onDelete={deleteActivity}
+              sheet={dragging && phone && <WeekSheet days={days} now={now} events={state.events} />}
               onEdit={(item) => setDraft({ isNew: false, on: "list", item })}
               onNew={() => setDraft({ isNew: true, on: "list", item: { id: crypto.randomUUID(), title: "", justDad: false, justMom: false } })} />
             <section aria-label="Calendar"
@@ -145,7 +155,7 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
       </main>
       <DragOverlay dropAnimation={null}>
         {dragging && (
-          <div className="w-fit max-w-48 cursor-grabbing truncate rounded-md border border-brand bg-background px-2 py-1 text-sm">{dragging.item.title}</div>
+          <div className="w-fit max-w-48 -translate-y-7 cursor-grabbing truncate rounded-md border border-brand bg-background px-2 py-1 text-sm md:translate-y-0">{dragging.item.title}</div>
         )}
       </DragOverlay>
       {draft && (
@@ -158,13 +168,14 @@ function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }
 }
 
 // A sidebar on wide screens; a swipeable strip along the bottom on phones.
-function ActivityList({ activities, removing, removed, onUndo, onPick, onEdit, onDelete, onNew }: {
-  activities: Activity[]; removing: boolean; removed: Removed | null; onUndo: () => void; onPick: (a: Activity) => void; onEdit: (a: Activity) => void; onDelete: (a: Activity) => void; onNew: () => void
+function ActivityList({ activities, removing, removed, sheet, onUndo, onPick, onEdit, onDelete, onNew }: {
+  activities: Activity[]; removing: boolean; removed: Removed | null; sheet: React.ReactNode; onUndo: () => void; onPick: (a: Activity) => void; onEdit: (a: Activity) => void; onDelete: (a: Activity) => void; onNew: () => void
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: ACTIVITY_LIST })
   return (
     <section ref={setNodeRef} aria-label="Activities"
       className="fixed inset-x-0 bottom-0 z-10 border-t bg-background pb-[env(safe-area-inset-bottom)] md:sticky md:top-5 md:max-h-[calc(100svh-2.5rem)] md:self-start md:overflow-y-auto md:border-0 md:pb-0">
+      {sheet}
       <div className="flex items-center justify-between px-4 pt-2 md:px-0 md:pt-0">
         <h2 className="text-sm font-medium">Activities</h2>
         <Button variant="outline" size="sm" onClick={onNew}>New</Button>
@@ -176,7 +187,7 @@ function ActivityList({ activities, removing, removed, onUndo, onPick, onEdit, o
           </span>
         ) : (
           <>
-            <span className="md:hidden">Tap to add, or hold and drag to a day.</span>
+            <span className="md:hidden">Pull up onto a day, or tap to add.</span>
             <span className="hidden md:inline">Drag onto a day, or click to add.</span>
           </>
         )}
@@ -188,21 +199,52 @@ function ActivityList({ activities, removing, removed, onUndo, onPick, onEdit, o
   )
 }
 
+// Phones only, while dragging: the whole week on one screen, so every spot is in reach without scrolling.
+function WeekSheet({ days, now, events }: { days: string[]; now: string; events: TripEvent[] }) {
+  return (
+    <div className="absolute inset-x-0 bottom-full grid h-[calc(100dvh-100%)] grid-cols-[3rem_repeat(3,minmax(0,1fr))] grid-rows-[auto_repeat(7,minmax(0,1fr))] border-b bg-background px-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
+      <span />
+      {SLOTS.map((s) => <span key={s.id} className="pb-1.5 text-center text-xs text-muted-foreground">{s.name}</span>)}
+      {days.map((day) => (
+        <Fragment key={day}>
+          <span className={cn("border-t pt-1.5 text-xs font-medium", day === now && "text-brand")}>
+            {fmtDay(day, { weekday: "short" })}<br />{fmtDay(day, { day: "numeric" })}
+          </span>
+          {SLOTS.map((s) => (
+            <SheetCell key={s.id} day={day} slot={s.id} titles={events.filter((e) => e.day === day && e.slot === s.id).map((e) => e.title)} />
+          ))}
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
+function SheetCell({ day, slot, titles }: { day: string; slot: Slot; titles: string[] }) {
+  const { setNodeRef, isOver } = useDroppable({ id: `sheet:${day}:${slot}`, data: { day, slot, sheet: true } })
+  return (
+    <div ref={setNodeRef} data-sheet={`${day}:${slot}`}
+      className={cn("overflow-hidden border-t border-l p-1.5 text-xs leading-tight text-muted-foreground", isOver && "bg-brand/20 text-foreground ring-2 ring-brand ring-inset")}>
+      {titles.map((t, i) => <span key={i} className="block truncate">{t}</span>)}
+    </div>
+  )
+}
+
 function ActivityRow({ activity: a, index, onPick, onEdit, onDelete }: { activity: Activity; index: number; onPick: () => void; onEdit: () => void; onDelete: () => void }) {
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: `list:${a.id}`, data: { from: "list", item: a, index } satisfies DragData })
   const just = justFor(a)
   // A line shows where the dragged activity will land: before this row when moving up, after it when moving down.
   const { setNodeRef: setRowRef, isOver, active } = useDroppable({ id: `row:${a.id}`, data: { row: a.id } })
   const from = active?.data.current?.index as number | undefined
+  const setRef = useCallback((el: HTMLElement | null) => { setNodeRef(el); setRowRef(el) }, [setNodeRef, setRowRef])
   const line = !isOver || from === undefined || from === index ? null : from > index ? "before" : "after"
   return (
-    <li ref={setRowRef} className={cn("relative flex shrink-0 items-center rounded-md border md:rounded-none md:border-0", isDragging && "opacity-40")}>
+    <li ref={setRef} {...listeners} className={cn("relative flex shrink-0 cursor-grab touch-pan-x items-center rounded-md border select-none [-webkit-touch-callout:none] md:touch-pan-y md:rounded-none md:border-0", isDragging && "opacity-40")}>
       {line && (
         <span aria-hidden className={cn("absolute inset-y-0 w-0.5 bg-brand md:inset-x-0 md:inset-y-auto md:h-0.5 md:w-auto",
           line === "before" ? "-left-1.5 md:-top-px" : "-right-1.5 md:-bottom-px")} />
       )}
-      <button ref={setNodeRef} {...listeners} onClick={onPick}
-        className="flex min-w-0 flex-1 cursor-grab touch-manipulation items-center gap-2 py-1.5 pl-2.5 text-left text-sm select-none [-webkit-touch-callout:none] hover:text-brand md:pl-0">
+      <button onClick={onPick}
+        className="flex min-w-0 flex-1 cursor-grab items-center gap-2 py-3 pr-1 pl-3 text-left text-sm hover:text-brand md:py-1.5 md:pr-0 md:pl-0">
         <span className="truncate">{a.title}</span>
         {just && <span title={just.label} className={cn("shrink-0 rounded-sm border px-1 text-xs text-muted-foreground", just.highlight)}>{just.tag}</span>}
       </button>
@@ -245,7 +287,7 @@ function EventItem({ event: e, onOpen, onRemove }: { event: TripEvent; onOpen: (
     <div className="group relative">
     <button ref={setNodeRef} {...listeners} onClick={onOpen}
       className={cn(
-        "block w-full touch-manipulation overflow-hidden rounded-md text-left text-sm select-none [-webkit-touch-callout:none]",
+        "block w-full touch-pan-y overflow-hidden rounded-md text-left text-sm select-none [-webkit-touch-callout:none]",
         travel ? "px-1.5 py-1 text-brand" : cn("cursor-grab border", just ? just.highlight : "bg-background hover:border-foreground/30"),
         isDragging && "opacity-40",
       )}>
