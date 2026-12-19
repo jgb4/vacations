@@ -54,9 +54,18 @@ export function useTrip(trip: string, onSignedOut: () => void) {
   const upsert = <T extends Activity>(list: T[], item: T) =>
     list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item]
 
+  function putBefore(list: TripEvent[], e: TripEvent, before: string | null) {
+    const next = list.filter((x) => x.id !== e.id)
+    const at = next.findIndex((x) => x.id === before)
+    next.splice(at < 0 ? next.length : at, 0, e)
+    return next
+  }
+
   return {
     state, error,
-    saveEvent: (e: TripEvent) => change((s) => ({ ...s, events: upsert(s.events, e) }), () => save(trip, "events", e)),
+    // `before`: the event it goes in front of, or null for last in its part of the day. Leave it out to let the server decide.
+    saveEvent: (e: TripEvent, before?: string | null) =>
+      change((s) => ({ ...s, events: before === undefined ? upsert(s.events, e) : putBefore(s.events, e, before) }), () => save(trip, "events", { ...e, before })),
     saveActivity: (a: Activity) => change((s) => ({ ...s, activities: upsert(s.activities, a) }), () => save(trip, "activities", a)),
     saveActivities: (list: Activity[]) => change((s) => ({ ...s, activities: list }), () => saveOrder(trip, list.map((a) => a.id))),
     removeEvent: (id: string) => change((s) => ({ ...s, events: s.events.filter((e) => e.id !== id) }), () => remove(trip, "events", id)),

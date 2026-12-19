@@ -13,6 +13,9 @@
 // Secrets (`wrangler secret put`, or .dev.vars locally): PW_SALT, PW_HASH, SESSION_SECRET
 import { DurableObject } from "cloudflare:workers";
 
+// Within one part of a day: the saved order, then timed items by time, then the rest as added.
+const EVENT_ORDER = "pos IS NULL, pos, time IS NULL, time, created, id";
+
 // Trip id -> its days and starter activities.
 const TRIPS = {
   "2026-naples": {
@@ -105,7 +108,7 @@ export class Trip extends DurableObject {
     `);
     for (const table of ["activities", "events"]) {
       const has = this.sql.exec(`PRAGMA table_info(${table})`).toArray().map((c) => c.name);
-      for (const column of ["just_dad", "just_mom"])
+      for (const column of table === "events" ? ["just_dad", "just_mom", "pos"] : ["just_dad", "just_mom"])
         if (!has.includes(column)) this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} INTEGER`);
     }
   }
@@ -123,7 +126,7 @@ export class Trip extends DurableObject {
     const row = ({ just_dad, just_mom, ...r }) => ({ ...r, justDad: !!just_dad, justMom: !!just_mom });
     return {
       activities: this.sql.exec("SELECT id, title, just_dad, just_mom FROM activities ORDER BY created, id").toArray().map(row),
-      events: this.sql.exec("SELECT id, kind, title, day, slot, time, note, just_dad, just_mom FROM events ORDER BY day, time IS NULL, time, created, id").toArray().map(row),
+      events: this.sql.exec(`SELECT id, kind, title, day, slot, time, note, just_dad, just_mom FROM events ORDER BY day, ${EVENT_ORDER}`).toArray().map(row),
     };
   }
 
@@ -143,12 +146,29 @@ export class Trip extends DurableObject {
   }
 
   putEvent(trip, e) {
+    const old = this.sql.exec("SELECT day, slot, time FROM events WHERE id = ?", e.id).toArray()[0];
     this.sql.exec(`INSERT INTO events (id, kind, title, day, slot, time, note, just_dad, just_mom, no_picture, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
       ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, title = excluded.title, day = excluded.day, slot = excluded.slot,
         time = excluded.time, note = excluded.note,
         just_dad = COALESCE(excluded.just_dad, just_dad), just_mom = COALESCE(excluded.just_mom, just_mom)`,
       e.id, e.kind, e.title, e.day, e.slot, e.time, e.note, e.justDad, e.justMom, Date.now());
+    if (!old || old.day !== e.day || old.slot !== e.slot || old.time !== e.time || e.before !== undefined) this.place(e);
     return this.state(trip);
+  }
+
+  // Puts an event in its spot among the others in the same part of the day: before the one named, last if
+  // `before` is null, or if it wasn't said where, by time (and without a time, last).
+  place({ id, day, slot, time, before }) {
+    const rows = this.sql.exec(`SELECT id, time FROM events WHERE day = ? AND slot = ? AND id != ? ORDER BY ${EVENT_ORDER}`, day, slot, id).toArray();
+    let at = rows.length;
+    if (before) at = rows.findIndex((r) => r.id === before);
+    else if (before === undefined && time) {
+      at = rows.findIndex((r) => r.time && r.time > time);
+      if (at < 0) at = rows.findLastIndex((r) => r.time) + 1;
+    }
+    if (at < 0) at = rows.length;
+    rows.splice(at, 0, { id });
+    rows.forEach((r, i) => this.sql.exec("UPDATE events SET pos = ? WHERE id = ?", i, r.id));
   }
 
   remove(trip, table, id) {
@@ -198,6 +218,7 @@ function cleanEvent(trip, id, b) {
     kind: b.kind === "travel" ? "travel" : "activity",
     time: /^([01]\d|2[0-3]):[0-5]\d$/.test(b.time || "") ? b.time : null,
     note: String(b.note ?? "").trim().slice(0, 500),
+    before: b.before === null || typeof b.before === "string" ? b.before : undefined,
   };
 }
 

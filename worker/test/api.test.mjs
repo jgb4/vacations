@@ -59,6 +59,23 @@ test("Just Mom is saved, and swaps with Just Dad", async () => {
   assert.deepEqual(await put({ justDad: false, justMom: false }), [false, false]);
   await call(`${T}/events/t-mom`, "DELETE", null, token);
 });
+test("events keep the order they're put in", async () => {
+  const day = "2026-12-23";
+  const put = async (id, extra = {}) => {
+    const s = await (await call(`${T}/events/o-${id}`, "PUT", { title: id, day, slot: "afternoon", ...extra }, token)).json();
+    return s.events.filter((e) => e.id.startsWith("o-") && e.day === day && e.slot === "afternoon").map((e) => e.title).join("");
+  };
+  await put("a"); await put("b");
+  assert.equal(await put("c"), "abc");
+  assert.equal(await put("c", { before: "o-a" }), "cab");
+  assert.equal(await put("c", { before: null }), "abc");
+  assert.equal(await put("b", { title: "b" }), "abc"); // a plain edit doesn't move it
+  assert.equal(await put("d", { time: "14:00" }), "dabc"); // timed ones go first, by time
+  assert.equal(await put("e", { time: "13:00" }), "edabc");
+  assert.equal(await put("e", { time: "13:00", before: null }), "dabce"); // unless dragged elsewhere
+  assert.equal(await put("b", { before: "o-gone" }), "daceb");
+  for (const id of "abcde") await call(`${T}/events/o-${id}`, "DELETE", null, token);
+});
 test("rejects bad input", async () => {
   for (const bad of [{ day: "2026-12-26" }, { slot: "noon" }, { title: " " }])
     assert.equal((await call(`${T}/events/t-x`, "PUT", { ...ev, ...bad }, token)).status, 400);
