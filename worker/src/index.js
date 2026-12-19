@@ -100,7 +100,7 @@ export class Trip extends DurableObject {
       CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, type TEXT NOT NULL, data BLOB NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS tries (ip TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
-      DELETE FROM meta WHERE k = 'home'; -- the homebase line was removed
+      DELETE FROM meta WHERE k = 'home';
     `);
   }
 
