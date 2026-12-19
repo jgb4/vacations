@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { ItemDialog, type Draft } from "@/components/ItemDialog"
 import { Login } from "@/components/Login"
 import { Picture } from "@/components/Picture"
-import { getToken, type Activity, type TripEvent } from "@/lib/api"
+import { coverUrl, getToken, type Activity, type TripEvent } from "@/lib/api"
 import { fmtDay, fmtTime, SLOTS, slotOf, today, tripDays, type Slot, type Trip } from "@/lib/trips"
 import { useTrip } from "@/lib/useTrip"
 import { useWeather } from "@/lib/useWeather"
@@ -28,7 +28,7 @@ export function TripApp({ trip }: { trip: Trip }) {
   const signOut = useCallback(() => setOpen(false), [])
   return open
     ? <Calendar trip={trip} onSignedOut={signOut} />
-    : <Login title={`${trip.name} ${trip.first.slice(0, 4)}`} onUnlock={() => setOpen(true)} />
+    : <Login cover={coverUrl(trip.id)} title={`${trip.name} ${trip.first.slice(0, 4)}`} onUnlock={() => setOpen(true)} />
 }
 
 function Calendar({ trip, onSignedOut }: { trip: Trip; onSignedOut: () => void }) {

@@ -34,6 +34,8 @@ export async function login(password: string) {
   const res = await request("login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) })
   setToken((await res.json()).token)
 }
+// The lock page photo. Public: it loads before sign-in.
+export const coverUrl = (trip: string) => `${API}/api/${trip}/cover`
 export const getState = async (trip: string): Promise<TripState> => (await request(`${trip}/state`)).json()
 export const save = async (trip: string, kind: "activities" | "events", item: Activity): Promise<TripState> =>
   (await request(`${trip}/${kind}/${item.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item) })).json()

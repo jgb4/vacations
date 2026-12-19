@@ -7,6 +7,8 @@
 // - DELETE /api/:trip/(activities|events)/:id
 // - POST   /api/:trip/images              raw image bytes -> { id }
 // - GET    /api/:trip/images/:id
+// - PUT    /api/:trip/cover             lock page photo, raw image bytes
+// - GET    /api/:trip/cover             PUBLIC, no sign-in: the lock page shows it
 // Every change returns the new state. Items are stored one per row, so two people
 // editing different things never overwrite each other.
 //
@@ -52,18 +54,23 @@ export default {
     try {
       if (api !== "api" || extra !== undefined) return json({ error: "Not found" }, 404);
       if (trip === "login" && req.method === "POST") return json(...(await login(req, env)));
+      if (route === "GET cover" && id === undefined && Object.hasOwn(TRIPS, trip)) {
+        const img = await env.TRIP.get(env.TRIP.idFromName(trip)).getImage("cover");
+        if (!img) return json({ error: "Not found" }, 404);
+        return new Response(img.data, { headers: { "Content-Type": img.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600", ...cors } });
+      }
       if (!(await authed(req, env))) return json({ error: "Not signed in" }, 401);
       if (!Object.hasOwn(TRIPS, trip)) return json({ error: "Not found" }, 404);
       const db = env.TRIP.get(env.TRIP.idFromName(trip));
 
       if (route === "GET state") return json(await db.state(trip));
-      if (route === "POST images") {
+      if (route === "POST images" || (route === "PUT cover" && id === undefined)) {
         const type = req.headers.get("Content-Type") || "";
         if (!/^image\/(jpeg|png|webp)$/.test(type)) return json({ error: "Use a JPEG, PNG or WebP picture." }, 415);
         if (Number(req.headers.get("Content-Length")) > MAX_IMAGE) return json({ error: "That picture is too large." }, 413);
         const data = await req.arrayBuffer();
         if (!data.byteLength || data.byteLength > MAX_IMAGE) return json({ error: "That picture is too large." }, 413);
-        return json({ id: await db.addImage(type, data) });
+        return json({ id: await db.addImage(type, data, kind === "cover" ? "cover" : undefined) });
       }
       if (route === "GET images") {
         const img = await db.getImage(id);
@@ -146,9 +153,8 @@ export class Trip extends DurableObject {
     return this.state(trip);
   }
 
-  addImage(type, data) {
-    const id = crypto.randomUUID();
-    this.sql.exec("INSERT INTO images VALUES (?, ?, ?, ?)", id, type, data, Date.now());
+  addImage(type, data, id = crypto.randomUUID()) {
+    this.sql.exec("INSERT OR REPLACE INTO images VALUES (?, ?, ?, ?)", id, type, data, Date.now());
     return id;
   }
 
@@ -158,7 +164,7 @@ export class Trip extends DurableObject {
 
   // Drop pictures nothing uses any more (a day's grace for uploads still being saved).
   sweepImages() {
-    this.sql.exec(`DELETE FROM images WHERE created < ?
+    this.sql.exec(`DELETE FROM images WHERE created < ? AND id != 'cover'
       AND id NOT IN (SELECT image FROM events WHERE image IS NOT NULL)
       AND id NOT IN (SELECT image FROM activities WHERE image IS NOT NULL)`, Date.now() - 864e5);
   }

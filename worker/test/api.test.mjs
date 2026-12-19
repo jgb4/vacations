@@ -32,6 +32,9 @@ test("rejects bad input", async () => {
   assert.equal((await call("/api/nope/state", "GET", null, token)).status, 404);
   assert.equal((await call(`${T}/images`, "POST", new Uint8Array(9), token, { "Content-Type": "text/html" })).status, 415);
 });
+test("only a signed-in person can change the lock page photo", async () => {
+  assert.equal((await call(`${T}/cover`, "PUT", new Uint8Array(9), "bad", { "Content-Type": "image/jpeg" })).status, 401);
+});
 test("pictures round-trip and need sign-in", async () => {
   const bytes = new Uint8Array(1_200_000).fill(7);
   const { id } = await (await call(`${T}/images`, "POST", bytes, token, { "Content-Type": "image/jpeg" })).json();
